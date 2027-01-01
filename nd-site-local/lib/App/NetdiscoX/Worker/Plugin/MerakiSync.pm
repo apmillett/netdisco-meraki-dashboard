@@ -34,7 +34,7 @@ sub save_device {
     my ($config, $api, $db, $record, $network, $vlans, $pinned, $switches) = @_;
     my $serial = segment($record->{serial});
     my $model = $record->{model} // '';
-    return unless $model =~ /^(?:MS|MR|MX|Z)/i;
+    return unless $model =~ /^(?:MS|MR|MX|Z)/i || ($record->{productType} // '') eq 'wirelessController';
     my $ip = device_ip($db, $record, $pinned) or return;
     my $root = "/devices/$serial";
     my $ports = $model =~ /^MS/i && enabled($config, 'switch_ports')
@@ -63,12 +63,13 @@ sub save_device {
         }
     }
     my $old = $db->resultset('Device')->find({ ip => $ip });
-    my %fields = (ip => $ip, serial => $serial, model => $model, vendor => 'cisco meraki');
+    my %fields = (ip => $ip, serial => $serial, model => $model, vendor => (($record->{productType} // '') eq 'wirelessController' ? 'Cisco' : 'cisco meraki'));
     $fields{chassis_id} = $serial unless $old && $old->chassis_id;
     $fields{num_ports} = scalar @$ports if $ports;
     $fields{layers} = '00000100' if $model =~ /^(?:MX|Z)/i
         && (!$old || ($old->layers // '') !~ /1/);
-    $fields{os} = 'Meraki' unless $old && $old->os;
+    $fields{os} = (($record->{productType} // '') eq 'wirelessController' ? 'IOS XE' : 'Meraki')
+        unless $old && $old->os;
     my %optional = (name => $record->{name}, os_ver => $record->{firmware},
         mac => $record->{mac}, location => $record->{address} || $network->{name});
     for my $field (keys %optional) {
