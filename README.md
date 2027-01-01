@@ -19,3 +19,13 @@ The current candidate uses NetDisco's native direct MAC and ARP ingest per affec
 ## Release status
 
 This is a local development candidate. Feature parity and live installation still need validation. The license notice covers the NetDisco-derived report code. Confirm the license grant for project contributions before redistributing this tree.
+
+## Optional device action recovery
+
+For sites already using the device skip-list workaround, install the two scripts under `/usr/local/libexec/netdisco-meraki/` with root ownership and mode 0755. Replace the example backend hostname in the systemd drop-in with the configured `workers.BACKEND` value. The scripts assume a local PostgreSQL database named `netdisco`. Install the drop-in in the backend unit's configuration, reload systemd and check the backend startup log after restart.
+
+## Validation so far
+
+- Dashboard returned inventory for an MS130-24X switch, MR76 AP and MX67 gateway. The staged worker exercised those three Discover targets using NetDisco 2.117003 and rolled back the changes.
+- Single-network inventory completed inside a rollback transaction and generated 23 MAC and 19 IP/MAC observations. A separate client-only run completed through the native Macsuck and Arpnip workers with database rollback enabled.
+- The production schedule still needs a complete cycle under the replacement. Per-device command fan-out remains. Separate rollbacks are necessary for the inventory and native-ingest checks because native workers open their own database connections.
