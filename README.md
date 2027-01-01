@@ -1,44 +1,55 @@
 # Meraki Dashboard extension for NetDisco
 
-A site-local extension that imports Meraki inventory and client observations into NetDisco. Thanks to osmogr for building and sharing the [original Meraki importer](https://github.com/osmogr/netdisco-meraki), which inspired this standalone extension. This repository contains a replacement worker implementation and report templates adapted from NetDisco 2.117003. See the [changelog](CHANGELOG.md) for release history.
+A site-local extension for importing Cisco Meraki inventory and client observations into NetDisco. Thanks to osmogr for sharing the [original Meraki importer](https://github.com/osmogr/netdisco-meraki), which inspired this standalone implementation. See the [changelog](CHANGELOG.md) for release history.
 
-## Install on a staging instance first
+## What it provides
 
-1. Copy `nd-site-local/lib/` into the installation's `nd-site-local/lib/`. Copy `nd-site-local/site_plugins/` into the installation's `site_plugins/`.
-2. Merge [deployment/example.yml](deployment/example.yml) with the existing settings. Keep existing entries in the plugin, schedule and job target lists. Use a Dashboard key with read access and replace the schedule anchor with a managed Meraki device IP.
-3. Restart the backend and web services and check `netdisco-do --list` for the Meraki actions.
-4. Start with a single network. Use the existing NetDisco account and its CLI.
+- **Discover enrichment** adds Dashboard firmware, serial and location to known devices while keeping their management IP.
+- **Inventory sync** imports switch ports and VLAN memberships, available LLDP/CDP neighbors, gateway VLAN interfaces and addresses, supported power modules, and AP radios and SSIDs.
+- **Client sync** feeds wired and wireless MAC observations and supported IP/MAC mappings into NetDisco's native Macsuck and Arpnip workers. The Macsuck hook reconciles matching VLAN 0 duplicates.
+- **Wireless reports** include AP client counts and per-SSID counts in the NetDisco web interface. The command-line reports offer historical Dashboard client counts, RSSI and SNR, and per-network client coverage.
 
-       MERAKI_SYNC_NETWORK_ID=N_EXAMPLE ~/bin/netdisco-do merakisync
-       MERAKI_SYNC_NETWORK_ID=N_EXAMPLE ~/bin/netdisco-do merakiclients
+## Install or upgrade
 
-Set `MERAKI_SYNC_DEVICE_SERIAL` to restrict inventory to a single device. Discover runs the same enrichment against the existing management address. The AP reports appear under Wireless.
+Validated on NetDisco 2.123001. The extension uses NetDisco's site-local plugin interfaces and existing database schema. It also needs a Dashboard API key with read access to the configured organization and the endpoints used by the enabled features.
 
-Set `MERAKI_SYNC_INVENTORY_ONLY=1` on periodic inventory jobs if `merakiclients` is scheduled separately. The sync log includes Dashboard request counts and time, native job counts and time, and failure totals.
+1. Copy the contents of `nd-site-local/lib/` into the installation's `nd-site-local/lib/`. Copy the contents of `nd-site-local/site_plugins/` into the installation's `site_plugins/`. When upgrading, copy all the modules together.
+2. For command-line reports, install [scripts/meraki-report](scripts/meraki-report) in the NetDisco account's `~/bin/`. Run it as that account with the same Perl library path as the service. For a typical local::lib install, use `PERL5LIB="$HOME/perl5/lib/perl5:$HOME/nd-site-local/lib"`.
+3. Merge [deployment/example.yml](deployment/example.yml) into the active `environments/deployment.yml`. Preserve existing entries in the plugin, job target and schedule lists. Set `meraki.api_key`, `meraki.org_id`, and the schedule anchor IP. Keep the key in the deployment file.
+4. Restart the backend and web services. Check `netdisco-do --list` for `merakisync`, `merakiclients`, `discover::meraki`, and `macsuck::meraki`. The AP reports appear under **Wireless**.
+5. Start with a single network before enabling the schedule for the organization.
 
-Client polling uses NetDisco's native direct MAC and ARP ingest per affected device. Measure elapsed time and queue depth before enabling organization-wide polling. Use the top-level action timeout options to give inventory and client jobs separate budgets.
+   ```sh
+   MERAKI_SYNC_NETWORK_ID=N_EXAMPLE MERAKI_SYNC_INVENTORY_ONLY=1 ~/bin/netdisco-do merakisync
+   MERAKI_SYNC_NETWORK_ID=N_EXAMPLE ~/bin/netdisco-do merakiclients
+   ```
 
-## Optional device action recovery
+## Scheduling and configuration
 
-For sites already using the device skip-list workaround, install the two scripts under `/usr/local/libexec/netdisco-meraki/` with root ownership and mode 0755. Replace the example backend hostname in the systemd drop-in with the configured `workers.BACKEND` value. The scripts assume a local PostgreSQL database named `netdisco`. Install the drop-in in the backend unit's configuration, reload systemd and check the backend startup log after restart.
+- `merakisync` handles inventory and can also import clients. Set `MERAKI_SYNC_INVENTORY_ONLY=1` on periodic inventory jobs when `merakiclients` handles client polling. Set `MERAKI_SYNC_DEVICE_SERIAL` to target one device for inventory or its network for client polling.
+- `merakiclients` fetches recent online observations. `meraki.clients_poll_timespan` defaults to 3,600 seconds. The example runs hourly, and its anchor IP identifies the scheduled job. Scope the poll to one network with `MERAKI_SYNC_NETWORK_ID` when invoking it manually.
+- The top-level `merakisync_timeout` and `merakiclients_timeout` settings give the two actions separate time budgets. Logs break out Dashboard requests, retries, native jobs and elapsed time. Recoverable failures let other networks and devices proceed, and the run reports failure if any of those operations failed.
+- Optional switches under `meraki` include `discover`, `clients`, `native_ingest`, `switch_ports`, `topology`, `wireless_status`, and `power_modules`. They default to enabled. Set `meraki.netdisco_do_cmd` if the NetDisco launcher is outside `~/bin/`.
 
 ## Client coverage and wireless history
 
-Run the reports as the NetDisco service user with its normal Perl library path.
+Enable coverage by setting `meraki.client_coverage_file` to an absolute path in a directory writable by the service account. Keep the directory private to that account. The coverage file is created on the first run and records the latest attempt and last successful poll by network.
 
-    scripts/meraki-report client-count --serial Q2XX-XXXX-XXXX --hours 24
-    scripts/meraki-report signal-quality --serial Q2XX-XXXX-XXXX --hours 24 --band 5
-    scripts/meraki-report coverage
+```sh
+~/bin/meraki-report coverage
+~/bin/meraki-report client-count --serial Q2XX-XXXX-XXXX --hours 24
+~/bin/meraki-report signal-quality --serial Q2XX-XXXX-XXXX --hours 24 --band 5
+```
 
-The wireless commands query Dashboard on demand. Optional `--ssid` selects a Dashboard SSID slot number. Empty intervals are retained as null values, which differ from a measured count of zero.
+Coverage counts observations accepted by successful native worker invocations and records reasons for skipped placement or addresses. One client can contribute to multiple counters. When a network has multiple mapped gateways, an IP/MAC observation requires a unique match on both the Dashboard VLAN and a stored routed IPv4 subnet. Ambiguous matches and IPv6 observations in these networks are reported as unresolved.
 
-To enable coverage, set `meraki.client_coverage_file` to an absolute path in a directory writable by the service account. Successful and failed attempts are recorded separately. Counters describe MAC and IP/MAC observations handed to successful native workers, and skip counters describe individual placement or address decisions. One client can contribute to more than one skip counter. For networks with multiple mapped gateways, IP/MAC placement requires a unique match on both the Dashboard VLAN and a stored routed subnet. IPv6 and ambiguous matches in those networks are recorded as unresolved.
+The wireless commands query Dashboard on demand and return JSON with hourly intervals. Use `--ssid` with a Dashboard SSID slot number or `--band` to narrow the report. An interval with a null reading represents missing telemetry, distinct from a measured zero. Use `--config` to select a deployment file outside the service account's usual NetDisco directory.
 
-## Validation and limitations
+## Operational limits
 
-- Targeted inventory and client sync ran on NetDisco 2.117003. Discover enrichment was exercised with an MS130-24X switch, MR76 access point and MX67 gateway.
-- After upgrading the deployment to NetDisco 2.123001, the backend and web services restarted successfully and all four Meraki worker actions registered.
-- Dashboard client data represents observations from a polling window. The AP report relies on recent AP and SSID observations. Client ingestion still invokes native workers per affected device, so organization-wide runtime depends on inventory size and worker load.
+- Client data represents recent Dashboard observations. Organization-wide runs still launch a native ingest command per affected device, so workload and queue depth matter. Measure a full scheduled cycle before increasing frequency.
+- Live ARP table collection is outside this release. The extension submits IP/MAC associations derived from Dashboard client observations.
+- The optional [systemd recovery hook](deployment/systemd/netdisco-backend.service.d/10-device-skip-repair.conf) is for sites affected by device action buttons becoming disabled after a restart. It assumes a local PostgreSQL database named `netdisco`. Install the helper scripts in the root-owned directory `/usr/local/libexec/netdisco-meraki/` with mode `0755`, replace the example hostname with the configured `workers.BACKEND` value, install the drop-in, and reload systemd before restarting the backend.
 
 ## Licence
 

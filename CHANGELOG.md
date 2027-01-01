@@ -2,14 +2,16 @@
 
 ## Unreleased
 
+## v1.0.1
+
 - Add optional per-network client coverage with the last successful poll, completed native submissions and unresolved observations.
 - Attribute IP/MAC observations in networks with multiple gateways only when a known VLAN and IPv4 subnet identify a unique gateway.
 - Add on-demand wireless client-count and signal-quality history reports.
-
 - Resolve Dashboard devices by serial in bulk and load switch-port matches once per client network.
 - Skip client requests for networks with no usable local target. Log Dashboard request counts and elapsed time separately from native ingest.
 - Continue with other networks and devices after recoverable client ingestion errors, and report the overall run as failed when any occurred.
 - Support `MERAKI_SYNC_INVENTORY_ONLY=1` for scheduled inventory without a second client poll.
+- Document installation and upgrade steps, coverage settings, report commands, and current polling limits.
 
 ## v1.0.0
 
