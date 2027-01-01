@@ -14,6 +14,8 @@ A site-local extension that imports Meraki inventory and client observations int
 
 Set `MERAKI_SYNC_DEVICE_SERIAL` to restrict inventory to a single device. Discover runs the same enrichment against the existing management address. The AP reports appear under Wireless.
 
+Set `MERAKI_SYNC_INVENTORY_ONLY=1` on periodic inventory jobs if `merakiclients` is scheduled separately. The sync log includes Dashboard request counts and time, native job counts and time, and failure totals.
+
 Client polling uses NetDisco's native direct MAC and ARP ingest per affected device. Measure elapsed time and queue depth before enabling organization-wide polling. Use the top-level action timeout options to give inventory and client jobs separate budgets.
 
 ## Optional device action recovery

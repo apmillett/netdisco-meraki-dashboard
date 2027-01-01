@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Resolve Dashboard devices by serial in bulk and load switch-port matches once per client network.
+- Skip client requests for networks with no usable local target. Log Dashboard request counts and elapsed time separately from native ingest.
+- Continue with other networks and devices after recoverable client ingestion errors, and report the overall run as failed when any occurred.
+- Support `MERAKI_SYNC_INVENTORY_ONLY=1` for scheduled inventory without a second client poll.
+
 ## v1.0.0
 
 - Initial public release of the standalone Meraki Dashboard extension for NetDisco.

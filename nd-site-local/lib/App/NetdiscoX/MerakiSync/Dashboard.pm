@@ -14,31 +14,44 @@ sub new {
         http => HTTP::Tiny->new(verify_SSL => 1, timeout => 20, max_redirect => 0),
         key => $key,
         next_request => 0,
+        metrics => { requests => 0, retries => 0, seconds => 0 },
     }, $class;
 }
 
 sub response {
     my ($self, $path, $optional) = @_;
     die "Invalid Dashboard API path\n" unless $path =~ m{\A/(?:devices|networks|organizations)/[^\s#]+\z};
+    my $started = time;
     for my $attempt (0 .. 4) {
         my $delay = $self->{next_request} - time;
         sleep($delay) if $delay > 0;
         $self->{next_request} = time + 0.2;
+        ++$self->{metrics}{requests};
         my $reply = $self->{http}->get("https://api.meraki.com/api/v1$path", {
             headers => { 'X-Cisco-Meraki-API-Key' => $self->{key}, Accept => 'application/json' },
         });
-        return (decode_json($reply->{content}), $reply->{headers}{link}) if $reply->{success};
+        if ($reply->{success}) {
+            $self->{metrics}{seconds} += time - $started;
+            return (decode_json($reply->{content}), $reply->{headers}{link});
+        }
         my $status = $reply->{status};
-        return if $optional && ($status == 400 || $status == 404);
+        if ($optional && ($status == 400 || $status == 404)) {
+            $self->{metrics}{seconds} += time - $started;
+            return;
+        }
         if (($status == 429 || $status >= 500) && $attempt < 4) {
+            ++$self->{metrics}{retries};
             my $retry = $reply->{headers}{'retry-after'};
             die "Dashboard retry exceeds request budget\n" if defined $retry && $retry =~ /^\d+$/ && $retry > 60;
             sleep(defined $retry && $retry =~ /^\d+$/ ? $retry : 2 ** $attempt);
             next;
         }
+        $self->{metrics}{seconds} += time - $started;
         die "Dashboard GET failed (HTTP $status)\n";
     }
 }
+
+sub metrics { return $_[0]{metrics} }
 
 sub get {
     my ($self, @args) = @_;

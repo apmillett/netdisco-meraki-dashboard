@@ -2,6 +2,7 @@ package App::NetdiscoX::Worker::Plugin::MerakiSync;
 
 use strict;
 use warnings;
+use Time::HiRes qw(time);
 use Dancer ':syntax';
 use Dancer::Plugin::DBIC 'schema';
 use App::Netdisco::Worker::Plugin;
@@ -125,8 +126,32 @@ sub switch_snapshots {
     return \%snapshots;
 }
 
+sub map_devices {
+    my ($db, $records) = @_;
+    my %wanted = map { $_->{serial} => 1 } @$records;
+    return {} unless keys %wanted;
+    my @serials = sort keys %wanted;
+    my %matches;
+    while (@serials) {
+        my @batch = splice @serials, 0, 500;
+        my %in_batch = map { $_ => 1 } @batch;
+        my $rows = $db->resultset('Device')->search([
+            { serial => { -in => \@batch } }, { chassis_id => { -in => \@batch } },
+        ], { columns => [qw(ip serial chassis_id)] });
+        while (my $row = $rows->next) {
+            for my $id ($row->serial, $row->chassis_id) {
+                next unless defined $id && $in_batch{$id};
+                $matches{$id}{$row->ip} = 1;
+            }
+        }
+    }
+    return { map { $_ => (keys %{$matches{$_}})[0] }
+        grep { keys %{$matches{$_}} == 1 } keys %matches };
+}
+
 sub sync {
     my ($client_only) = @_;
+    my $started = time;
     my ($config, $api, $db) = context();
     return 0 if $client_only && (!enabled($config, 'clients') || !enabled($config, 'native_ingest'));
     my $org = segment($config->{org_id});
@@ -143,6 +168,11 @@ sub sync {
     my $devices = $api->collection("/organizations/$org/devices");
     my %inventory;
     push @{$inventory{$_->{networkId}}}, $_ for grep { defined $_->{networkId} && defined $_->{serial} } @$devices;
+
+    my $want_clients = ($client_only || (!$serial && !$ENV{MERAKI_SYNC_INVENTORY_ONLY}))
+        && enabled($config, 'clients') && enabled($config, 'native_ingest');
+    my $initial_ips = $want_clients ? map_devices($db, [map { @{$inventory{$_->{id}} // []} } @selected]) : {};
+    my %metrics = map { $_ => 0 } qw(networks clients jobs failed_jobs failed_networks native_seconds);
     my %power;
     if (!$client_only && enabled($config, 'discover') && enabled($config, 'power_modules')) {
         my $rows = $api->collection("/organizations/$org/devices/powerModules/statuses/byDevice?perPage=1000", 1);
@@ -165,17 +195,29 @@ sub sync {
             if ($ip && (my $snapshot = $power{$record->{serial}})) {
                 $db->txn_do(sub { power_modules($db, $ip, $snapshot, $snapshot->{slots}) });
             }
-            my @matches = $db->resultset('Device')->search([
-                { serial => $record->{serial} }, { chassis_id => $record->{serial} },
-            ])->all;
-            $ip //= $matches[0]->ip if @matches == 1;
-            $targets{$record->{serial}} = { ip => $ip, model => $record->{model} // '' } if $ip;
+            $ip //= $initial_ips->{$record->{serial}} if $want_clients;
+            $targets{$record->{serial}} = { ip => $ip, model => $record->{model} // '' } if $want_clients && $ip;
         }
-        if ((!$serial || $client_only) && enabled($config, 'clients') && enabled($config, 'native_ingest')) {
-            App::NetdiscoX::MerakiSync::Clients::ingest($config, $api, $db, $id, \%targets, $client_only);
+        if ($want_clients) {
+            my $ok = eval {
+                App::NetdiscoX::MerakiSync::Clients::ingest($config, $api, $db, $id, \%targets, $client_only, \%metrics);
+                1;
+            };
+            unless ($ok) {
+                my $error = $@;
+                App::NetdiscoX::MerakiSync::Clients::recoverable($error);
+                ++$metrics{failed_networks};
+                warn "[Meraki] Client collection failed for network $id: $error";
+            }
         }
         ++$processed;
     }
+    my $api_stats = $api->metrics;
+    printf STDERR "[Meraki] %s: %.1fs elapsed, %d Dashboard requests (%.1fs, %d retries), "
+        . "%d client networks, %d client rows, %d native jobs (%.1fs), %d failed networks, %d failed native jobs\n",
+        $client_only ? 'clients' : 'inventory', time - $started,
+        @{$api_stats}{qw(requests seconds retries)}, @metrics{qw(networks clients jobs native_seconds failed_networks failed_jobs)};
+    die "Dashboard client sync completed with failures\n" if $metrics{failed_networks} || $metrics{failed_jobs};
     return $processed;
 }
 
