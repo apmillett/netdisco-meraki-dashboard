@@ -2,10 +2,9 @@
 
 ## Unreleased
 
-- Load NetDisco’s local Perl libraries automatically when running `meraki-report` from a standard installation.
-
 ## v1.0.1
 
+- Load NetDisco’s local Perl libraries automatically when running `meraki-report` from a standard installation.
 - Add optional per-network client coverage with the last successful poll, completed native submissions and unresolved observations.
 - Attribute IP/MAC observations in networks with multiple gateways only when a known VLAN and IPv4 subnet identify a unique gateway.
 - Add on-demand wireless client-count and signal-quality history reports.
