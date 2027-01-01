@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Load NetDisco’s local Perl libraries automatically when running `meraki-report` from a standard installation.
+
 ## v1.0.1
 
 - Add optional per-network client coverage with the last successful poll, completed native submissions and unresolved observations.

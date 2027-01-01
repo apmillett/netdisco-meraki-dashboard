@@ -14,7 +14,7 @@ A site-local extension for importing Cisco Meraki inventory and client observati
 Validated on NetDisco 2.123001. The extension uses NetDisco's site-local plugin interfaces and existing database schema. It also needs a Dashboard API key with read access to the configured organization and the endpoints used by the enabled features.
 
 1. Copy the contents of `nd-site-local/lib/` into the installation's `nd-site-local/lib/`. Copy the contents of `nd-site-local/site_plugins/` into the installation's `site_plugins/`. When upgrading, copy all the modules together.
-2. For command-line reports, install [scripts/meraki-report](scripts/meraki-report) in the NetDisco account's `~/bin/`. Run it as that account with the same Perl library path as the service. For a typical local::lib install, use `PERL5LIB="$HOME/perl5/lib/perl5:$HOME/nd-site-local/lib"`.
+2. For command-line reports, install [scripts/meraki-report](scripts/meraki-report) in the NetDisco account's `~/bin/`. Run it as that account. The command loads libraries from a standard NetDisco installation under the account’s home directory or `NETDISCO_HOME`. For a custom Perl installation, use the same Perl environment as the NetDisco service.
 3. Merge [deployment/example.yml](deployment/example.yml) into the active `environments/deployment.yml`. Preserve existing entries in the plugin, job target and schedule lists. Set `meraki.api_key`, `meraki.org_id`, and the schedule anchor IP. Keep the key in the deployment file.
 4. Restart the backend and web services. Check `netdisco-do --list` for `merakisync`, `merakiclients`, `discover::meraki`, and `macsuck::meraki`. The AP reports appear under **Wireless**.
 5. Start with a single network before enabling the schedule for the organization.

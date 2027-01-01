@@ -3,7 +3,14 @@
 use strict;
 use warnings;
 use FindBin;
-use lib "$FindBin::Bin/../nd-site-local/lib";
+use lib do {
+    my $home = $ENV{NETDISCO_HOME} // $ENV{HOME};
+    my @paths = ("$FindBin::Bin/../nd-site-local/lib");
+    if (defined $home && length $home) {
+        push @paths, grep { -d $_ } ("$home/nd-site-local/lib", "$home/perl5/lib/perl5");
+    }
+    @paths;
+};
 use Getopt::Long qw(GetOptions);
 use JSON::PP;
 use YAML::XS qw(LoadFile);
