@@ -1,6 +1,6 @@
 # Meraki Dashboard extension for NetDisco
 
-A site-local extension that imports Meraki inventory and client observations into NetDisco. Osmogr's [original importer](https://github.com/osmogr/netdisco-meraki) demonstrated the value of this integration. This repository contains a separate worker implementation and report templates adapted from NetDisco 2.117003. See [LICENSE-NetDisco](LICENSE-NetDisco) for the report scaffolding notice.
+A site-local extension that imports Meraki inventory and client observations into NetDisco. Thanks to osmogr for building and sharing the [original Meraki importer](https://github.com/osmogr/netdisco-meraki), which inspired this standalone extension. This repository contains a replacement worker implementation and report templates adapted from NetDisco 2.117003. See the [changelog](CHANGELOG.md) for release history.
 
 ## Install on a staging instance first
 
@@ -14,18 +14,18 @@ A site-local extension that imports Meraki inventory and client observations int
 
 Set `MERAKI_SYNC_DEVICE_SERIAL` to restrict inventory to a single device. Discover runs the same enrichment against the existing management address. The AP reports appear under Wireless.
 
-The current candidate uses NetDisco's native direct MAC and ARP ingest per affected device. Measure elapsed time and queue depth before enabling organization-wide polling. Use the top-level action timeout options to give inventory and client jobs separate budgets.
-
-## Release status
-
-This is a local development candidate. Feature parity and live installation still need validation. The license notice covers the NetDisco-derived report code. Confirm the license grant for project contributions before redistributing this tree.
+Client polling uses NetDisco's native direct MAC and ARP ingest per affected device. Measure elapsed time and queue depth before enabling organization-wide polling. Use the top-level action timeout options to give inventory and client jobs separate budgets.
 
 ## Optional device action recovery
 
 For sites already using the device skip-list workaround, install the two scripts under `/usr/local/libexec/netdisco-meraki/` with root ownership and mode 0755. Replace the example backend hostname in the systemd drop-in with the configured `workers.BACKEND` value. The scripts assume a local PostgreSQL database named `netdisco`. Install the drop-in in the backend unit's configuration, reload systemd and check the backend startup log after restart.
 
-## Validation so far
+## Validation and limitations
 
-- Dashboard returned inventory for an MS130-24X switch, MR76 AP and MX67 gateway. The staged worker exercised those three Discover targets using NetDisco 2.117003 and rolled back the changes.
-- Single-network inventory completed inside a rollback transaction and generated 23 MAC and 19 IP/MAC observations. A separate client-only run completed through the native Macsuck and Arpnip workers with database rollback enabled.
-- The production schedule still needs a complete cycle under the replacement. Per-device command fan-out remains. Separate rollbacks are necessary for the inventory and native-ingest checks because native workers open their own database connections.
+- Targeted inventory and client sync ran on NetDisco 2.117003. Discover enrichment was exercised with an MS130-24X switch, MR76 access point and MX67 gateway.
+- After upgrading the deployment to NetDisco 2.123001, the backend and web services restarted successfully and all four Meraki worker actions registered.
+- Dashboard client data represents observations from a polling window. The AP report relies on recent AP and SSID observations. Client ingestion still invokes native workers per affected device, so organization-wide runtime depends on inventory size and worker load.
+
+## Licence
+
+The original contributions in this standalone extension are dedicated to the public under [CC0 1.0 Universal](LICENSE). Report code and templates adapted from NetDisco retain their [BSD 3-Clause licence and copyright notice](LICENSE-NetDisco).

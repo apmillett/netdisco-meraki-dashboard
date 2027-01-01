@@ -1,0 +1,13 @@
+# Changelog
+
+## Unreleased
+
+## v1.0.0
+
+- Initial public release of the standalone Meraki Dashboard extension for NetDisco.
+- Add targeted and organization-wide inventory through `merakisync` plus Dashboard enrichment during Discover.
+- Import switch ports, VLAN memberships, available neighbors, gateway VLAN interfaces and addresses, and supported power module inventory.
+- Import AP radio and SSID/BSSID data and provide AP client counts and per-SSID reports.
+- Schedule `merakiclients` to import client MAC and IP observations through native Macsuck and Arpnip. Reconcile duplicate VLAN 0 observations when a recent API record identifies the VLAN.
+- Include example scheduling and timeout settings and an optional systemd hook for device action recovery.
+- Dedicate the extension's original contributions under CC0 1.0 and retain NetDisco's BSD 3-Clause notice for the adapted reports.
