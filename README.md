@@ -22,6 +22,18 @@ Client polling uses NetDisco's native direct MAC and ARP ingest per affected dev
 
 For sites already using the device skip-list workaround, install the two scripts under `/usr/local/libexec/netdisco-meraki/` with root ownership and mode 0755. Replace the example backend hostname in the systemd drop-in with the configured `workers.BACKEND` value. The scripts assume a local PostgreSQL database named `netdisco`. Install the drop-in in the backend unit's configuration, reload systemd and check the backend startup log after restart.
 
+## Client coverage and wireless history
+
+Run the reports as the NetDisco service user with its normal Perl library path.
+
+    scripts/meraki-report client-count --serial Q2XX-XXXX-XXXX --hours 24
+    scripts/meraki-report signal-quality --serial Q2XX-XXXX-XXXX --hours 24 --band 5
+    scripts/meraki-report coverage
+
+The wireless commands query Dashboard on demand. Optional `--ssid` selects a Dashboard SSID slot number. Empty intervals are retained as null values, which differ from a measured count of zero.
+
+To enable coverage, set `meraki.client_coverage_file` to an absolute path in a directory writable by the service account. Successful and failed attempts are recorded separately. Counters describe MAC and IP/MAC observations handed to successful native workers, and skip counters describe individual placement or address decisions. One client can contribute to more than one skip counter. For networks with multiple mapped gateways, IP/MAC placement requires a unique match on both the Dashboard VLAN and a stored routed subnet. IPv6 and ambiguous matches in those networks are recorded as unresolved.
+
 ## Validation and limitations
 
 - Targeted inventory and client sync ran on NetDisco 2.117003. Discover enrichment was exercised with an MS130-24X switch, MR76 access point and MX67 gateway.

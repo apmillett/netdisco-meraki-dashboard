@@ -1,0 +1,55 @@
+#!/usr/bin/env perl
+
+use strict;
+use warnings;
+use FindBin;
+use lib "$FindBin::Bin/../nd-site-local/lib";
+use Getopt::Long qw(GetOptions);
+use JSON::PP;
+use YAML::XS qw(LoadFile);
+use App::NetdiscoX::MerakiSync::Dashboard;
+use App::NetdiscoX::MerakiSync::Coverage qw(read_coverage);
+
+my ($serial, $band, $ssid);
+my $hours = 24;
+my $config_path = ($ENV{NETDISCO_HOME} // $ENV{HOME}) . '/environments/deployment.yml';
+GetOptions('config=s' => \$config_path, 'serial=s' => \$serial,
+    'hours=i' => \$hours, 'band=s' => \$band, 'ssid=i' => \$ssid)
+    or die "Invalid report options\n";
+my $report = shift @ARGV // '';
+die "Usage: meraki-report coverage | (client-count|signal-quality) --serial SERIAL [--hours 24] [--band 5] [--ssid 0]\n"
+    unless !@ARGV && $report =~ /\A(?:coverage|client-count|signal-quality)\z/;
+my $config = LoadFile($config_path)->{meraki} || {};
+my $output = JSON::PP->new->utf8->canonical->pretty;
+binmode STDOUT, ':raw';
+
+if ($report eq 'coverage') {
+    die "Set meraki.client_coverage_file first\n" unless $config->{client_coverage_file};
+    print $output->encode(read_coverage($config->{client_coverage_file}));
+    exit;
+}
+die "Specify a valid AP serial\n" unless defined $serial && $serial =~ /\A[A-Za-z0-9-]+\z/;
+die "Hours must be 1–168\n" unless $hours >= 1 && $hours <= 168;
+die "Band must be 2.4, 5 or 6\n" if defined $band && $band !~ /\A(?:2\.4|5|6)\z/;
+die "SSID number must be 0–14\n" if defined $ssid && ($ssid < 0 || $ssid > 14);
+
+my $api = App::NetdiscoX::MerakiSync::Dashboard->new($config->{api_key});
+my $device = $api->get("/devices/$serial");
+my $network = $device->{networkId};
+die "An AP with a Dashboard network is required\n" unless ($device->{model} // '') =~ /^MR/i
+    && defined $network && $network =~ /\A[A-Za-z0-9_-]+\z/;
+my $endpoint = $report eq 'client-count' ? 'clientCountHistory' : 'signalQualityHistory';
+my @query = ("deviceSerial=$serial", 'timespan=' . $hours * 3600, 'resolution=3600');
+push @query, "band=$band" if defined $band;
+push @query, "ssid=$ssid" if defined $ssid;
+my $rows = $api->collection("/networks/$network/wireless/$endpoint?" . join('&', @query));
+my @fields = $report eq 'client-count' ? ('clientCount') : qw(rssi snr);
+my $with_data = grep {
+    my $row = $_;
+    grep { defined $row->{$_} } @fields;
+} @$rows;
+print $output->encode({
+    report => $report, ap => $device->{name} // $serial, hours => $hours,
+    (defined $band ? (band => $band) : ()), (defined $ssid ? (ssid => $ssid) : ()),
+    intervals_with_data => $with_data, intervals => $rows,
+});

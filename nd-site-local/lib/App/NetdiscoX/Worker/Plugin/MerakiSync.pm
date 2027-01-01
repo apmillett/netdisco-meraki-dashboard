@@ -3,6 +3,8 @@ package App::NetdiscoX::Worker::Plugin::MerakiSync;
 use strict;
 use warnings;
 use Time::HiRes qw(time);
+use Fcntl qw(LOCK_EX LOCK_NB);
+use App::NetdiscoX::MerakiSync::Coverage qw(update_coverage);
 use Dancer ':syntax';
 use Dancer::Plugin::DBIC 'schema';
 use App::Netdisco::Worker::Plugin;
@@ -173,6 +175,12 @@ sub sync {
         && enabled($config, 'clients') && enabled($config, 'native_ingest');
     my $initial_ips = $want_clients ? map_devices($db, [map { @{$inventory{$_->{id}} // []} } @selected]) : {};
     my %metrics = map { $_ => 0 } qw(networks clients jobs failed_jobs failed_networks native_seconds);
+    my $coverage_path = $config->{client_coverage_file};
+    my $coverage_lock;
+    if ($want_clients && $coverage_path && !$ENV{ND2_DB_ROLLBACK}) {
+        open $coverage_lock, '>>', "$coverage_path.lock" or die "Cannot open Meraki coverage lock: $!\n";
+        flock($coverage_lock, LOCK_EX | LOCK_NB) or die "Another Meraki client sync is active\n";
+    }
     my %power;
     if (!$client_only && enabled($config, 'discover') && enabled($config, 'power_modules')) {
         my $rows = $api->collection("/organizations/$org/devices/powerModules/statuses/byDevice?perPage=1000", 1);
@@ -199,16 +207,23 @@ sub sync {
             $targets{$record->{serial}} = { ip => $ip, model => $record->{model} // '' } if $want_clients && $ip;
         }
         if ($want_clients) {
+            my $coverage = {
+                network => $network->{name}, observed => 0, failed_jobs => 0,
+                imported => { macsuck => 0, arpnip => 0 }, skipped => {},
+            };
             my $ok = eval {
-                App::NetdiscoX::MerakiSync::Clients::ingest($config, $api, $db, $id, \%targets, $client_only, \%metrics);
+                App::NetdiscoX::MerakiSync::Clients::ingest($config, $api, $db, $id, \%targets, $client_only, \%metrics, $coverage);
                 1;
             };
             unless ($ok) {
                 my $error = $@;
                 App::NetdiscoX::MerakiSync::Clients::recoverable($error);
                 ++$metrics{failed_networks};
+                $coverage->{collection_failed} = 1;
                 warn "[Meraki] Client collection failed for network $id: $error";
             }
+            update_coverage($coverage_path, $id, $coverage, $ok && !$coverage->{failed_jobs}
+                && !$coverage->{skipped}{no_usable_target}) if $coverage_lock;
         }
         ++$processed;
     }

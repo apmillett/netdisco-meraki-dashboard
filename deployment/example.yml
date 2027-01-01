@@ -14,6 +14,7 @@ meraki:
   api_key: 'replace-with-dashboard-api-key'
   org_id: 'replace-with-organization-id'
   clients_poll_timespan: 3600
+  # client_coverage_file: /home/netdisco/meraki-state/coverage.json
 schedule:
   meraki_clients:
     action: merakiclients
