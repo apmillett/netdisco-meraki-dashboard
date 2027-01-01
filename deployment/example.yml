@@ -1,0 +1,21 @@
+site_local_files: true
+extra_worker_plugins:
+  - 'X::MerakiSync'
+  - 'X::MerakiClients'
+  - 'X::Discover::Meraki'
+  - 'X::Macsuck::Meraki'
+extra_web_plugins:
+  - 'X::Report::MerakiAPClients'
+job_targets_prefix:
+  - 'merakiclients'
+merakisync_timeout: 3600
+merakiclients_timeout: 1800
+meraki:
+  api_key: 'replace-with-dashboard-api-key'
+  org_id: 'replace-with-organization-id'
+  clients_poll_timespan: 3600
+schedule:
+  meraki_clients:
+    action: merakiclients
+    device: '192.0.2.10'
+    when: '10 * * * *'
