@@ -14,6 +14,7 @@ use lib do {
 use Getopt::Long qw(GetOptions);
 use JSON::PP;
 use YAML::XS qw(LoadFile);
+use App::NetdiscoX::MerakiSync::ClientData qw(usable_client_ip);
 use App::NetdiscoX::MerakiSync::Dashboard;
 use App::NetdiscoX::MerakiSync::Coverage qw(read_coverage);
 
@@ -24,8 +25,8 @@ GetOptions('config=s' => \$config_path, 'serial=s' => \$serial,
     'hours=i' => \$hours, 'band=s' => \$band, 'ssid=i' => \$ssid)
     or die "Invalid report options\n";
 my $report = shift @ARGV // '';
-die "Usage: meraki-report coverage | (client-count|signal-quality) --serial SERIAL [--hours 24] [--band 5] [--ssid 0]\n"
-    unless !@ARGV && $report =~ /\A(?:coverage|client-count|signal-quality)\z/;
+die "Usage: meraki-report coverage | (uplinks|client-count|signal-quality) --serial SERIAL [--hours 24] [--band 5] [--ssid 0]\n"
+    unless !@ARGV && $report =~ /\A(?:coverage|uplinks|client-count|signal-quality)\z/;
 my $config = LoadFile($config_path)->{meraki} || {};
 my $output = JSON::PP->new->utf8->canonical->pretty;
 binmode STDOUT, ':raw';
@@ -42,6 +43,28 @@ die "SSID number must be 0–14\n" if defined $ssid && ($ssid < 0 || $ssid > 14)
 
 my $api = App::NetdiscoX::MerakiSync::Dashboard->new($config->{api_key});
 my $device = $api->get("/devices/$serial");
+if ($report eq 'uplinks') {
+    die "An MX or Z gateway is required\n" unless ($device->{model} // '') =~ /\A(?:MX|Z)/i;
+    my $org = $config->{org_id};
+    die "Set a valid Meraki organization ID\n" unless defined $org && $org =~ /\A[A-Za-z0-9_-]+\z/;
+    die "Uplinks takes only the serial and configuration options\n" if defined($band) || defined($ssid);
+    my $rows = $api->collection("/organizations/$org/devices/uplinks/addresses/byDevice?serials%5B%5D=$serial");
+    my @interfaces;
+    for my $row (@$rows) {
+        next unless ($row->{serial} // '') eq $serial;
+        for my $uplink (@{$row->{uplinks} // []}) {
+            my @addresses;
+            for my $entry (@{$uplink->{addresses} // []}) {
+                my $address = usable_client_ip($entry->{address}) or next;
+                push @addresses, { address => $address, protocol => $entry->{protocol},
+                    assignment_mode => $entry->{assignmentMode}, vlan => $entry->{vlan} };
+            }
+            push @interfaces, { interface => $uplink->{interface}, addresses => \@addresses };
+        }
+    }
+    print $output->encode({ report => $report, device => $device->{name} // $serial, interfaces => \@interfaces });
+    exit;
+}
 my $network = $device->{networkId};
 die "An AP with a Dashboard network is required\n" unless ($device->{model} // '') =~ /^MR/i
     && defined $network && $network =~ /\A[A-Za-z0-9_-]+\z/;

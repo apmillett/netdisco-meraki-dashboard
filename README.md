@@ -5,7 +5,7 @@ A site-local extension for importing Cisco Meraki inventory and client observati
 ## What it provides
 
 - **Discover enrichment** adds Dashboard firmware, serial and location to known devices while keeping their management IP.
-- **Inventory sync** imports switch ports and VLAN memberships, available LLDP/CDP neighbors, gateway VLAN interfaces and addresses, supported power modules, and AP radios and SSIDs.
+- **Inventory sync** imports switch ports with negotiated speed and duplex, VLAN memberships, available LLDP/CDP neighbors, gateway VLAN interfaces and addresses, supported power modules, and AP radios and SSIDs.
 - **Client sync** feeds wired and wireless MAC observations and supported IP/MAC mappings into NetDisco's native Macsuck and Arpnip workers. The Macsuck hook reconciles matching VLAN 0 duplicates.
 - **Wireless reports** include AP client counts and per-SSID counts in the NetDisco web interface. The command-line reports offer historical Dashboard client counts, RSSI and SNR, and per-network client coverage.
 
@@ -29,6 +29,7 @@ Validated on NetDisco 2.123001. The extension uses NetDisco's site-local plugin 
 - `merakisync` handles inventory and can also import clients. Set `MERAKI_SYNC_INVENTORY_ONLY=1` on periodic inventory jobs when `merakiclients` handles client polling. Set `MERAKI_SYNC_DEVICE_SERIAL` to target one device for inventory or its network for client polling.
 - `merakiclients` fetches recent online observations. `meraki.clients_poll_timespan` defaults to 3,600 seconds. The example runs hourly, and its anchor IP identifies the scheduled job. Scope the poll to one network with `MERAKI_SYNC_NETWORK_ID` when invoking it manually.
 - The top-level `merakisync_timeout` and `merakiclients_timeout` settings give the two actions separate time budgets. Logs break out Dashboard requests, retries, native jobs and elapsed time. Recoverable failures let other networks and devices proceed, and the run reports failure if any of those operations failed.
+- Inventory uses the bulk Dashboard switch topology feed when available, with a per-device fallback. Set `meraki.bulk_topology: false` to use only the per-device endpoint.
 - Optional switches under `meraki` include `discover`, `clients`, `native_ingest`, `switch_ports`, `topology`, `wireless_status`, and `power_modules`. They default to enabled. Set `meraki.netdisco_do_cmd` if the NetDisco launcher is outside `~/bin/`.
 
 ## Client coverage and wireless history
@@ -37,11 +38,14 @@ Enable coverage by setting `meraki.client_coverage_file` to an absolute path in 
 
 ```sh
 ~/bin/meraki-report coverage
+~/bin/meraki-report uplinks --serial Q2XX-XXXX-XXXX
 ~/bin/meraki-report client-count --serial Q2XX-XXXX-XXXX --hours 24
 ~/bin/meraki-report signal-quality --serial Q2XX-XXXX-XXXX --hours 24 --band 5
 ```
 
 Coverage counts observations accepted by successful native worker invocations and records reasons for skipped placement or addresses. One client can contribute to multiple counters. When a network has multiple mapped gateways, an IP/MAC observation requires a unique match on both the Dashboard VLAN and a stored routed IPv4 subnet. Ambiguous matches and IPv6 observations in these networks are reported as unresolved.
+
+The uplink command shows assigned interface addresses for an MX or Z device. It reads Dashboard on demand and does not change NetDisco management or alias addresses.
 
 The wireless commands query Dashboard on demand and return JSON with hourly intervals. Use `--ssid` with a Dashboard SSID slot number or `--band` to narrow the report. An interval with a null reading represents missing telemetry, distinct from a measured zero. Use `--config` to select a deployment file outside the service account's usual NetDisco directory.
 

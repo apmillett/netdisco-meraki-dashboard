@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Import LLDP/CDP neighbors from Dashboard’s paginated bulk switch topology feed with a per-device fallback.
+- Add an on-demand MX/Z uplink address report.
+
+- Import negotiated speed and duplex for connected Meraki switch ports from the existing status response. Preserve stored values when Dashboard returns blank or unsupported values.
+
 - Upsert management and gateway addresses using NetDisco’s full IP, alias and VRF key. Preserve device metadata if a dependent inventory write fails, and continue inventory sync with other devices.
 
 ## v1.0.1

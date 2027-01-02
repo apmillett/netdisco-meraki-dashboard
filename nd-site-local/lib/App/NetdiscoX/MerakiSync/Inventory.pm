@@ -3,7 +3,7 @@ package App::NetdiscoX::MerakiSync::Inventory;
 use strict;
 use warnings;
 use Exporter 'import';
-our @EXPORT_OK = qw(device_ip vlan_values switch_ports gateway_vlans wireless neighbors power_modules save_address);
+our @EXPORT_OK = qw(device_ip vlan_values switch_ports gateway_vlans wireless neighbors power_modules save_address topology_snapshot);
 use App::NetdiscoX::MerakiSync::ClientData qw(
     ipv4_cidr_for_ip ipv4_cidr_from_mask meraki_port_oper_state
     meraki_port_status_fields meraki_wireless_snapshot meraki_power_module_data
@@ -87,7 +87,9 @@ sub switch_ports {
         my $native = $config->{vlan};
         $row{vlan} = $row{pvid} = $native if defined $native && $native =~ /^\d+$/;
         my $fields = meraki_port_status_fields($config, $status);
-        $row{stp} = $fields->{stp} if exists $fields->{stp};
+        for my $field (qw(stp speed duplex)) {
+            $row{$field} = $fields->{$field} if exists $fields->{$field};
+        }
         put($db, 'DevicePort', \%row);
         put($db, 'DevicePortPower', { ip => $ip, port => $port, %{$fields->{poe}} }) if $fields->{poe};
         my $trunk = ($config->{type} // '') eq 'trunk';
@@ -180,6 +182,35 @@ sub wireless {
         { port => { -like => 'Meraki Radio %' } }, { port => { -not_in => \@radios } },
     ] };
     $db->resultset($_)->search($stale)->delete for qw(DevicePortWireless DevicePort);
+}
+
+sub topology_snapshot {
+    my ($ports) = @_;
+    return unless ref($ports) eq 'ARRAY';
+    my %names = (
+        systemname => 'systemName', systemdescription => 'systemDescription',
+        portid => 'portId', chassisid => 'chassisId', managementaddress => 'managementAddress',
+        deviceid => 'deviceId', platform => 'platform', address => 'address', ipaddress => 'address',
+    );
+    my %snapshot;
+    for my $port (@$ports) {
+        next unless ref($port) eq 'HASH' && defined $port->{portId};
+        for my $protocol (qw(cdp lldp)) {
+            next unless ref($port->{$protocol}) eq 'ARRAY';
+            my %fields;
+            for my $item (@{$port->{$protocol}}) {
+                next unless ref($item) eq 'HASH' && defined $item->{value} && !ref($item->{value});
+                my $key = lc($item->{name} // '');
+                $key =~ s/[^a-z0-9]//g;
+                $fields{$names{$key}} = $item->{value} if exists $names{$key};
+            }
+            my $identity = $protocol eq 'cdp' ? $fields{deviceId}
+                : ($fields{systemName} || $fields{chassisId});
+            next unless defined $identity && length $identity;
+            $snapshot{$port->{portId}}{$protocol} = \%fields;
+        }
+    }
+    return keys(%snapshot) ? { ports => \%snapshot } : undef;
 }
 
 sub neighbors {

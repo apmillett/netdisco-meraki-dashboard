@@ -177,6 +177,15 @@ sub meraki_port_status_fields {
     $status = {} unless ref $status eq 'HASH';
 
     my %fields;
+    if (lc($status->{status} // '') eq 'connected') {
+        my $speed = $status->{speed} // '';
+        if ($speed =~ /\A([0-9]+(?:\.[0-9]+)?) (Mbps|Gbps)\z/ && $1 > 0) {
+            my ($rate, $unit) = ($1, $2);
+            $fields{speed} = $unit eq 'Gbps' ? sprintf('%.1f Gbps', $rate) : "$rate Mbps";
+        }
+        my $duplex = lc($status->{duplex} // '');
+        $fields{duplex} = $duplex if $duplex eq 'half' || $duplex eq 'full';
+    }
     my $stp = ref $status->{spanningTree} eq 'HASH'
         ? $status->{spanningTree}{statuses} : undef;
     $fields{stp} = join(', ', grep { defined $_ && !ref $_ && length $_ } @$stp)

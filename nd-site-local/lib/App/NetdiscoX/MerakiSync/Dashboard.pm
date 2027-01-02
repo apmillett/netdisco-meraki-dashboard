@@ -60,12 +60,13 @@ sub get {
 }
 
 sub collection {
-    my ($self, $path, $optional) = @_;
+    my ($self, $path, $optional, $items_key) = @_;
     my (%visited, @rows);
     while (defined $path) {
         die "Dashboard returned a pagination loop\n" if $visited{$path}++;
         my ($page, $links) = $self->response($path, $optional && keys(%visited) == 1);
         return unless defined $page;
+        $page = $page->{$items_key} if defined $items_key && ref($page) eq 'HASH';
         die "Dashboard collection response is malformed\n"
             unless ref($page) eq 'ARRAY' && !grep { ref($_) ne 'HASH' } @$page;
         push @rows, @$page;

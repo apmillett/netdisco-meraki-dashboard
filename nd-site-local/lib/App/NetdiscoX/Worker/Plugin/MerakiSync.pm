@@ -11,7 +11,7 @@ use App::Netdisco::Worker::Plugin;
 use aliased 'App::Netdisco::Worker::Status';
 use App::NetdiscoX::MerakiSync::Dashboard;
 use App::NetdiscoX::MerakiSync::Inventory qw(
-    device_ip vlan_values switch_ports gateway_vlans wireless neighbors power_modules save_address
+    device_ip vlan_values switch_ports gateway_vlans wireless neighbors power_modules save_address topology_snapshot
 );
 use App::NetdiscoX::MerakiSync::Clients;
 use App::NetdiscoX::MerakiSync::ClientData qw(ipv4_cidr_for_ip ipv4_cidr_from_mask);
@@ -33,8 +33,26 @@ sub segment {
     return $value;
 }
 
+sub switch_topology {
+    my ($api, $org, $filter) = @_;
+    my $path = '/organizations/' . segment($org) . '/switch/ports/topology/discovery/byDevice?perPage=10';
+    $path .= $filter if defined $filter;
+    my $rows = eval { $api->collection($path, 1, 'items') };
+    if ($@) {
+        App::NetdiscoX::MerakiSync::Clients::recoverable($@);
+        warn "[Meraki] Bulk switch topology unavailable; using per-device fallback\n";
+    }
+    my %snapshots;
+    for my $row (@{$rows // []}) {
+        next unless defined $row->{serial};
+        my $snapshot = topology_snapshot($row->{ports});
+        $snapshots{$row->{serial}} = $snapshot if $snapshot;
+    }
+    return \%snapshots;
+}
+
 sub save_device {
-    my ($config, $api, $db, $record, $network, $vlans, $pinned, $switches) = @_;
+    my ($config, $api, $db, $record, $network, $vlans, $pinned, $switches, $topology) = @_;
     my $serial = segment($record->{serial});
     my $model = $record->{model} // '';
     return unless $model =~ /^(?:MS|MR|MX|Z)/i || ($record->{productType} // '') eq 'wirelessController';
@@ -46,7 +64,7 @@ sub save_device {
     my $radio = $model =~ /^MR/i && enabled($config, 'wireless_status')
         ? $api->get("$root/wireless/status", 1) : undef;
     my $neighbors = enabled($config, 'topology') && $model =~ /^MS/i
-        ? $api->get("$root/lldp_cdp", 1) : undef;
+        ? ($topology->{$serial} // $api->get("$root/lldp_cdp", 1)) : undef;
     my $mgmt = $model =~ /^M[SR]/i ? $api->get("$root/managementInterface", 1) : undef;
     my $cidr;
     if (ref($mgmt) eq 'HASH' && ref($mgmt->{wan1}) eq 'HASH') {
@@ -115,7 +133,10 @@ sub sync_discovered_device {
         my $members = $api->collection("/networks/$network_id/devices");
         %switches = %{switch_snapshots($api, $members)};
     }
-    return save_device($config, $api, $db, $record, $network, $vlans, $device->ip, \%switches);
+    my $topology = ($record->{model} // '') =~ /^MS/i && enabled($config, 'topology')
+        && enabled($config, 'bulk_topology')
+        ? switch_topology($api, $config->{org_id}, '&serials%5B%5D=' . segment($id)) : {};
+    return save_device($config, $api, $db, $record, $network, $vlans, $device->ip, \%switches, $topology);
 }
 
 sub switch_snapshots {
@@ -188,6 +209,10 @@ sub sync {
         my $rows = $api->collection("/organizations/$org/devices/powerModules/statuses/byDevice?perPage=1000", 1);
         %power = map { defined $_->{serial} ? ($_->{serial} => $_) : () } @{$rows // []};
     }
+    my $topology_filter = $serial ? '&serials%5B%5D=' . segment($serial)
+        : $filter ? '&networkIds%5B%5D=' . segment($filter) : undef;
+    my $topology = !$client_only && enabled($config, 'discover') && enabled($config, 'topology')
+        && enabled($config, 'bulk_topology') ? switch_topology($api, $org, $topology_filter) : {};
     my $processed = 0;
     for my $network (@selected) {
         my $id = segment($network->{id});
@@ -201,7 +226,7 @@ sub sync {
             my $ip;
             if (!$client_only && enabled($config, 'discover')) {
                 my $ok = eval {
-                    $ip = save_device($config, $api, $db, $record, $network, $vlans, undef, $switches);
+                    $ip = save_device($config, $api, $db, $record, $network, $vlans, undef, $switches, $topology);
                     if ($ip && (my $snapshot = $power{$record->{serial}})) {
                         $db->txn_do(sub { power_modules($db, $ip, $snapshot, $snapshot->{slots}) });
                     }
