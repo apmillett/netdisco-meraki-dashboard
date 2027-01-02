@@ -3,7 +3,7 @@ package App::NetdiscoX::MerakiSync::Inventory;
 use strict;
 use warnings;
 use Exporter 'import';
-our @EXPORT_OK = qw(device_ip vlan_values switch_ports gateway_vlans wireless neighbors power_modules);
+our @EXPORT_OK = qw(device_ip vlan_values switch_ports gateway_vlans wireless neighbors power_modules save_address);
 use App::NetdiscoX::MerakiSync::ClientData qw(
     ipv4_cidr_for_ip ipv4_cidr_from_mask meraki_port_oper_state
     meraki_port_status_fields meraki_wireless_snapshot meraki_power_module_data
@@ -26,6 +26,22 @@ sub port_name {
 sub put {
     my ($db, $table, $row) = @_;
     return $db->resultset($table)->update_or_create($row);
+}
+
+# Dashboard addresses belong to NetDisco's default VRF. Use a single
+# upsert so concurrent native discovery cannot race a lookup and insert.
+sub save_address {
+    my ($db, $ip, $alias, $subnet, $port) = @_;
+    $db->storage->dbh_do(sub {
+        my (undef, $dbh) = @_;
+        $dbh->do(q{
+            INSERT INTO device_ip (ip, alias, vrf, subnet, port)
+            VALUES (?, ?, '', ?, ?)
+            ON CONFLICT (ip, alias, vrf) DO UPDATE SET
+                subnet = COALESCE(EXCLUDED.subnet, device_ip.subnet),
+                port = COALESCE(EXCLUDED.port, device_ip.port)
+        }, undef, $ip, $alias, $subnet, $port);
+    });
 }
 
 sub device_ip {
@@ -111,9 +127,9 @@ sub gateway_vlans {
         my $alias = $entry->{applianceIp};
         next unless valid_ip($alias);
         my $subnet = ipv4_cidr_for_ip($alias, $entry->{subnet});
-        $db->resultset('DeviceIp')->search({ ip => $ip, port => $port,
+        $db->resultset('DeviceIp')->search({ ip => $ip, vrf => '', port => $port,
             alias => { '!=' => $alias }, -and => [{ alias => { '!=' => $ip } }] })->delete;
-        put($db, 'DeviceIp', { ip => $ip, alias => $alias, port => $port, (defined $subnet ? (subnet => $subnet) : ()) });
+        save_address($db, $ip, $alias, $subnet, $port);
     }
     my $memberships = $db->resultset('DevicePortVlan')->search({
         ip => $ip, vlantype => 'routed', port => { -like => 'vlan%' },
@@ -123,7 +139,7 @@ sub gateway_vlans {
         next if $active{$port} || $port ne 'vlan' . $membership->vlan;
         my $interface = $db->resultset('DevicePort')->find({ ip => $ip, port => $port });
         next if $interface && ($interface->type // '') ne 'virtual';
-        $db->resultset('DeviceIp')->search({ ip => $ip, port => $port, alias => { '!=' => $ip } })->delete;
+        $db->resultset('DeviceIp')->search({ ip => $ip, vrf => '', port => $port, alias => { '!=' => $ip } })->delete;
         $expired{$membership->vlan} = 1;
         $membership->delete;
         $interface->delete if $interface;

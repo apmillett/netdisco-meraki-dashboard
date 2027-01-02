@@ -11,7 +11,7 @@ use App::Netdisco::Worker::Plugin;
 use aliased 'App::Netdisco::Worker::Status';
 use App::NetdiscoX::MerakiSync::Dashboard;
 use App::NetdiscoX::MerakiSync::Inventory qw(
-    device_ip vlan_values switch_ports gateway_vlans wireless neighbors power_modules
+    device_ip vlan_values switch_ports gateway_vlans wireless neighbors power_modules save_address
 );
 use App::NetdiscoX::MerakiSync::Clients;
 use App::NetdiscoX::MerakiSync::ClientData qw(ipv4_cidr_for_ip ipv4_cidr_from_mask);
@@ -79,9 +79,11 @@ sub save_device {
         $fields{$field} = $optional{$field} if defined $optional{$field} && length $optional{$field};
     }
     $fields{last_discover} = \['now()'] unless $pinned;
+    # Save identity before updating dependent inventory. A failure in the
+    # latter must not discard a valid Dashboard model or firmware version.
+    $db->resultset('Device')->update_or_create(\%fields);
     $db->txn_do(sub {
-        $db->resultset('Device')->update_or_create(\%fields);
-        $db->resultset('DeviceIp')->update_or_create({ ip => $ip, alias => $ip, subnet => $cidr }) if $cidr;
+        save_address($db, $ip, $ip, $cidr) if $cidr;
         switch_ports($db, $ip, $ports, $status // [], [keys %network_vlans]) if $ports;
         gateway_vlans($db, $ip, $vlans) if $vlans && $model =~ /^(?:MX|Z)/i;
         wireless($db, $ip, $radio) if $radio;
@@ -174,7 +176,7 @@ sub sync {
     my $want_clients = ($client_only || (!$serial && !$ENV{MERAKI_SYNC_INVENTORY_ONLY}))
         && enabled($config, 'clients') && enabled($config, 'native_ingest');
     my $initial_ips = $want_clients ? map_devices($db, [map { @{$inventory{$_->{id}} // []} } @selected]) : {};
-    my %metrics = map { $_ => 0 } qw(networks clients jobs failed_jobs failed_networks native_seconds);
+    my %metrics = map { $_ => 0 } qw(networks clients jobs failed_jobs failed_networks failed_devices native_seconds);
     my $coverage_path = $config->{client_coverage_file};
     my $coverage_lock;
     if ($want_clients && $coverage_path && !$ENV{ND2_DB_ROLLBACK}) {
@@ -198,10 +200,19 @@ sub sync {
             next if $serial && !$client_only && $record->{serial} ne $serial;
             my $ip;
             if (!$client_only && enabled($config, 'discover')) {
-                $ip = save_device($config, $api, $db, $record, $network, $vlans, undef, $switches);
-            }
-            if ($ip && (my $snapshot = $power{$record->{serial}})) {
-                $db->txn_do(sub { power_modules($db, $ip, $snapshot, $snapshot->{slots}) });
+                my $ok = eval {
+                    $ip = save_device($config, $api, $db, $record, $network, $vlans, undef, $switches);
+                    if ($ip && (my $snapshot = $power{$record->{serial}})) {
+                        $db->txn_do(sub { power_modules($db, $ip, $snapshot, $snapshot->{slots}) });
+                    }
+                    1;
+                };
+                unless ($ok) {
+                    my $error = $@;
+                    App::NetdiscoX::MerakiSync::Clients::recoverable($error);
+                    ++$metrics{failed_devices};
+                    warn "[Meraki] Inventory failed for device $record->{serial}: $error";
+                }
             }
             $ip //= $initial_ips->{$record->{serial}} if $want_clients;
             $targets{$record->{serial}} = { ip => $ip, model => $record->{model} // '' } if $want_clients && $ip;
@@ -229,9 +240,10 @@ sub sync {
     }
     my $api_stats = $api->metrics;
     printf STDERR "[Meraki] %s: %.1fs elapsed, %d Dashboard requests (%.1fs, %d retries), "
-        . "%d client networks, %d client rows, %d native jobs (%.1fs), %d failed networks, %d failed native jobs\n",
+        . "%d client networks, %d client rows, %d native jobs (%.1fs), %d failed networks, %d failed native jobs, %d failed inventory devices\n",
         $client_only ? 'clients' : 'inventory', time - $started,
-        @{$api_stats}{qw(requests seconds retries)}, @metrics{qw(networks clients jobs native_seconds failed_networks failed_jobs)};
+        @{$api_stats}{qw(requests seconds retries)}, @metrics{qw(networks clients jobs native_seconds failed_networks failed_jobs failed_devices)};
+    die "Dashboard inventory completed with device failures\n" if $metrics{failed_devices};
     die "Dashboard client sync completed with failures\n" if $metrics{failed_networks} || $metrics{failed_jobs};
     return $processed;
 }

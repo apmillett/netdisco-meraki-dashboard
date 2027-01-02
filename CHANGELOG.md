@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Upsert management and gateway addresses using NetDisco’s full IP, alias and VRF key. Preserve device metadata if a dependent inventory write fails, and continue inventory sync with other devices.
+
 ## v1.0.1
 
 - Load NetDisco’s local Perl libraries automatically when running `meraki-report` from a standard installation.
